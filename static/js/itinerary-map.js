@@ -53,6 +53,9 @@ window.initTravelMap = async function () {
         selectedDay = day;
         const bounds = new LatLngBounds();
         let visible = 0;
+        let focused = 0;
+        const focusUnscheduled = day === 'all'
+          && markers.some(({point}) => point.kind === 'place' && !point.day_number);
         markers.forEach(({point, marker}) => {
           const show = point.kind === 'accommodation'
             ? (day === 'all' || !(point.check_in_date && point.check_out_date) || point.stay_day_numbers.includes(Number(day)))
@@ -65,9 +68,16 @@ window.initTravelMap = async function () {
               ? (point.day_number ? `Day${point.day_number}` : '미정')
               : (point.sequence_number ? String(point.sequence_number) : '•');
           }
-          if (show) { bounds.extend(marker.position); visible += 1; }
+          if (show) {
+            visible += 1;
+            if (!focusUnscheduled || (point.kind === 'place' && !point.day_number)) {
+              bounds.extend(marker.position);
+              focused += 1;
+            }
+          }
         });
-        if (visible > 1) map.fitBounds(bounds, 55);
+        if (focused > 1) map.fitBounds(bounds, 55);
+        else if (focused === 1) { map.panTo(bounds.getCenter()); map.setZoom(14); }
         else if (visible === 1) { map.panTo(bounds.getCenter()); map.setZoom(14); }
         document.querySelectorAll('.map-day-filter').forEach((button) => {
           const active = button.dataset.day === day;

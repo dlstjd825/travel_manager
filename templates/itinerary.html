@@ -295,7 +295,7 @@
   <script id="map-points" type="application/json">
    {{ map_points|tojson }}
   </script>
-  <script src="{{ url_for('static', filename='js/itinerary-map.js') }}">
+  <script src="{{ url_for('static', filename='js/itinerary-map.js', v='2') }}">
   </script>
   <script async="" src="https://maps.googleapis.com/maps/api/js?key={{ config.GOOGLE_MAPS_BROWSER_API_KEY|urlencode }}&amp;loading=async&amp;callback=initTravelMap&amp;v=weekly">
   </script>

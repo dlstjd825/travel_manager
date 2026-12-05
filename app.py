@@ -104,7 +104,7 @@ def create_app(test_config=None):
                 submitted_revision = request.form.get("expected_revision")
                 if not submitted_revision and request.is_json:
                     submitted_revision = (request.get_json(silent=True) or {}).get("expected_revision")
-                if submitted_revision:
+                if submitted_revision and request.endpoint not in {"add_place", "add_itinerary_place"}:
                     db = get_db()
                     # Hold a SQLite write lock from revision comparison through the route's commit.
                     # A concurrent writer then checks the revision only after this request commits.
@@ -2435,6 +2435,15 @@ def create_app(test_config=None):
             "SELECT 1 FROM trip_regions WHERE id = ? AND trip_id = ?", (region_id, trip_id), one=True
         ):
             abort(400)
+        db = get_db()
+        # Adding a place can safely merge with concurrent itinerary changes. Serialize the
+        # duplicate check and insert so two collaborators cannot add the same place at once.
+        db.execute("BEGIN IMMEDIATE")
+        if region_id and not query_db(
+            "SELECT 1 FROM trip_regions WHERE id = ? AND trip_id = ?", (region_id, trip_id), one=True
+        ):
+            db.rollback()
+            abort(400)
         duplicate = query_db(
             """SELECT id FROM places WHERE trip_id = ? AND (
                  (? IS NOT NULL AND provider_place_id = ?) OR
@@ -2444,21 +2453,22 @@ def create_app(test_config=None):
         if duplicate:
             if provider_place_id and coordinates:
                 try:
-                    get_db().execute(
+                    db.execute(
                         """UPDATE places SET provider_place_id = ?, latitude = ?, longitude = ?,
                            coordinates_updated_at = ?, region_id = COALESCE(?, region_id)
                            WHERE id = ? AND trip_id = ?""",
                         (provider_place_id, *coordinates, _utc_now(), region_id, duplicate["id"], trip_id),
                     )
-                    get_db().commit()
+                    db.commit()
                     flash("이미 등록된 장소의 지도 위치를 갱신했습니다.", "success")
                     return redirect(url_for("trip_places", trip_id=trip_id))
                 except sqlite3.IntegrityError:
-                    get_db().rollback()
+                    db.rollback()
+            db.rollback()
             flash("이미 등록된 장소입니다.", "error")
             return redirect(url_for("trip_places", trip_id=trip_id))
         try:
-            get_db().execute(
+            db.execute(
                 """INSERT INTO places
                    (trip_id, provider_place_id, name, address, latitude, longitude,
                     category, coordinates_updated_at, region_id)
@@ -2467,9 +2477,9 @@ def create_app(test_config=None):
                  *(coordinates or (None, None)), category,
                  _utc_now() if provider_place_id and coordinates else None, region_id),
             )
-            get_db().commit()
+            db.commit()
         except sqlite3.IntegrityError:
-            get_db().rollback()
+            db.rollback()
             flash("장소를 저장하지 못했습니다. 중복 여부를 확인해 주세요.", "error")
             return redirect(url_for("trip_places", trip_id=trip_id))
         flash(f"‘{name}’ 장소를 추가했습니다.", "success")
@@ -2478,6 +2488,10 @@ def create_app(test_config=None):
     @app.post("/trips/<int:trip_id>/itinerary/add")
     @app.post("/trips/<int:trip_id>/itinerary/day/<int:day_number>/add")
     def add_itinerary_place(trip_id, day_number=None):
+        db = get_db()
+        # This is an additive action. Check current schedule state under a write lock
+        # rather than rejecting it because a collaborator changed an unrelated field.
+        db.execute("BEGIN IMMEDIATE")
         if day_number is None:
             try:
                 day_number = int(request.form.get("day_number", ""))
@@ -2505,13 +2519,13 @@ def create_app(test_config=None):
             (trip_id, place_id), one=True,
         )
         if existing:
+            db.rollback()
             flash("이미 일정에 등록된 장소입니다.", "error")
             return redirect(url_for("trip_itinerary", trip_id=trip_id))
         sequence = query_db(
             "SELECT COALESCE(MAX(sequence), 0) + 1 AS next_sequence FROM itinerary_items WHERE day_id = ?",
             (day["id"],), one=True,
         )["next_sequence"]
-        db = get_db()
         db.execute(
             "INSERT INTO itinerary_items (day_id, place_id, sequence, start_time, region_id) VALUES (?, ?, ?, NULL, ?)",
             (day["id"], place_id, sequence, place["region_id"]),
