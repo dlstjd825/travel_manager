@@ -24,15 +24,16 @@
   }
 
   function alignMapWithFirstDay() {
-    const firstDayCard = document.querySelector('.day-card[data-day-number]');
-    if (!itineraryLayout || !firstDayCard || !mapPanel) return;
+    const scheduleAnchor = document.querySelector('.unscheduled-card')
+      || document.querySelector('.day-card[data-day-number]');
+    if (!itineraryLayout || !scheduleAnchor || !mapPanel) return;
     if (!window.matchMedia('(min-width: 901px)').matches) {
       mapPanel.style.marginTop = '';
       return;
     }
     const layoutTop = itineraryLayout.getBoundingClientRect().top;
-    const dayTop = firstDayCard.getBoundingClientRect().top;
-    mapPanel.style.marginTop = `${Math.max(0, dayTop - layoutTop)}px`;
+    const anchorTop = scheduleAnchor.getBoundingClientRect().top;
+    mapPanel.style.marginTop = `${Math.max(0, anchorTop - layoutTop)}px`;
   }
 
   function setMapDay(day) {
